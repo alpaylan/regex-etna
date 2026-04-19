@@ -4,7 +4,7 @@
 //   tool:     etna | proptest | quickcheck | crabcheck | hegel
 //   property: GcNeSeparatorNegation
 //           | CaptureLocationsGetOverflow
-//           | AlternationLiteralCompiles
+//           | AlternationLiteralFromAlt
 //           | All
 //
 // Each invocation emits exactly one JSON line on stdout and exits 0
@@ -17,7 +17,7 @@ use proptest::prelude::*;
 use proptest::test_runner::{Config as ProptestConfig, TestCaseError, TestRunner};
 use quickcheck::{QuickCheck, ResultStatus, TestResult};
 use regex::etna::{
-    property_alternation_literal_compiles, property_capture_locations_get_overflow,
+    property_alternation_literal_from_alt, property_capture_locations_get_overflow,
     property_gc_ne_separator_negation, PropertyResult,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -51,7 +51,7 @@ fn to_err(r: PropertyResult) -> Result<(), String> {
 const ALL_PROPERTIES: &[&str] = &[
     "GcNeSeparatorNegation",
     "CaptureLocationsGetOverflow",
-    "AlternationLiteralCompiles",
+    "AlternationLiteralFromAlt",
 ];
 
 fn run_all<F: FnMut(&str) -> Outcome>(mut f: F) -> Outcome {
@@ -77,7 +77,7 @@ fn run_etna_property(property: &str) -> Outcome {
         "CaptureLocationsGetOverflow" => {
             to_err(property_capture_locations_get_overflow(63))
         }
-        "AlternationLiteralCompiles" => to_err(property_alternation_literal_compiles(0)),
+        "AlternationLiteralFromAlt" => to_err(property_alternation_literal_from_alt(0)),
         _ => {
             return (
                 Err(format!("Unknown property: {property}")),
@@ -122,12 +122,12 @@ fn run_proptest_property(property: &str) -> Outcome {
                 })
                 .map_err(|e| e.to_string())
         }
-        "AlternationLiteralCompiles" => {
+        "AlternationLiteralFromAlt" => {
             let c = counter.clone();
             runner
                 .run(&any::<u8>(), move |tag| {
                     c.fetch_add(1, Ordering::Relaxed);
-                    match property_alternation_literal_compiles(tag) {
+                    match property_alternation_literal_from_alt(tag) {
                         PropertyResult::Pass | PropertyResult::Discard => Ok(()),
                         PropertyResult::Fail(m) => Err(TestCaseError::fail(m)),
                     }
@@ -171,9 +171,9 @@ fn qc_capture_locations_get_overflow(shift: u8) -> TestResult {
     }
 }
 
-fn qc_alternation_literal_compiles(tag: u8) -> TestResult {
+fn qc_alternation_literal_from_alt(tag: u8) -> TestResult {
     QC_COUNTER.fetch_add(1, Ordering::Relaxed);
-    match property_alternation_literal_compiles(tag) {
+    match property_alternation_literal_from_alt(tag) {
         PropertyResult::Pass => TestResult::passed(),
         PropertyResult::Fail(_) => TestResult::failed(),
         PropertyResult::Discard => TestResult::discard(),
@@ -194,8 +194,8 @@ fn run_quickcheck_property(property: &str) -> Outcome {
         "CaptureLocationsGetOverflow" => {
             qc.quicktest(qc_capture_locations_get_overflow as fn(u8) -> TestResult)
         }
-        "AlternationLiteralCompiles" => {
-            qc.quicktest(qc_alternation_literal_compiles as fn(u8) -> TestResult)
+        "AlternationLiteralFromAlt" => {
+            qc.quicktest(qc_alternation_literal_from_alt as fn(u8) -> TestResult)
         }
         _ => {
             return (
@@ -253,9 +253,9 @@ fn cc_capture_locations_get_overflow(x: usize) -> Option<bool> {
     }
 }
 
-fn cc_alternation_literal_compiles(x: usize) -> Option<bool> {
+fn cc_alternation_literal_from_alt(x: usize) -> Option<bool> {
     CC_COUNTER.fetch_add(1, Ordering::Relaxed);
-    match property_alternation_literal_compiles(usize_to_u8(x)) {
+    match property_alternation_literal_from_alt(usize_to_u8(x)) {
         PropertyResult::Pass => Some(true),
         PropertyResult::Fail(_) => Some(false),
         PropertyResult::Discard => None,
@@ -273,8 +273,8 @@ fn run_crabcheck_property(property: &str) -> Outcome {
         "CaptureLocationsGetOverflow" => {
             crabcheck_qc::quickcheck(cc_capture_locations_get_overflow)
         }
-        "AlternationLiteralCompiles" => {
-            crabcheck_qc::quickcheck(cc_alternation_literal_compiles)
+        "AlternationLiteralFromAlt" => {
+            crabcheck_qc::quickcheck(cc_alternation_literal_from_alt)
         }
         _ => {
             return (
@@ -343,11 +343,11 @@ fn run_hegel_property(property: &str) -> Outcome {
             .settings(settings.clone())
             .run();
         }
-        "AlternationLiteralCompiles" => {
+        "AlternationLiteralFromAlt" => {
             Hegel::new(|tc: hegel::TestCase| {
                 HG_COUNTER.fetch_add(1, Ordering::Relaxed);
                 let tag = tc.draw(hgen::integers::<u8>());
-                if let PropertyResult::Fail(m) = property_alternation_literal_compiles(tag) {
+                if let PropertyResult::Fail(m) = property_alternation_literal_from_alt(tag) {
                     panic!("{m}");
                 }
             })
@@ -438,7 +438,7 @@ fn main() {
         eprintln!("Usage: {} <tool> <property>", args[0]);
         eprintln!("Tools: etna | proptest | quickcheck | crabcheck | hegel");
         eprintln!(
-            "Properties: GcNeSeparatorNegation | CaptureLocationsGetOverflow | AlternationLiteralCompiles | All"
+            "Properties: GcNeSeparatorNegation | CaptureLocationsGetOverflow | AlternationLiteralFromAlt | All"
         );
         std::process::exit(2);
     }

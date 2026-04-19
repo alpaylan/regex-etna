@@ -5,7 +5,7 @@
 //! directly with frozen inputs — no proptest/quickcheck/RNG/clock machinery.
 
 use regex::etna::{
-    property_alternation_literal_compiles, property_capture_locations_get_overflow,
+    property_alternation_literal_from_alt, property_capture_locations_get_overflow,
     property_gc_ne_separator_negation, PropertyResult,
 };
 
@@ -38,9 +38,9 @@ fn witness_capture_locations_get_overflow_case_high_bit_index() {
 
 // Variant: alternation_literal_from_alt_33898de_1
 #[test]
-fn witness_alternation_literal_compiles_case_ossfuzz_58173() {
+fn witness_alternation_literal_from_alt_case_ossfuzz_58173() {
     expect_pass(
-        property_alternation_literal_compiles(0),
-        "alternation_literal_compiles / ossfuzz_58173",
+        property_alternation_literal_from_alt(0),
+        "alternation_literal_from_alt / ossfuzz_58173",
     );
 }

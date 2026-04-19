@@ -12,7 +12,7 @@
 #![allow(missing_docs)]
 
 use alloc::format;
-use alloc::string::{String, ToString};
+use alloc::string::String;
 
 #[derive(Debug)]
 pub enum PropertyResult {
@@ -107,37 +107,48 @@ pub fn property_capture_locations_get_overflow(shift: u8) -> PropertyResult {
 }
 
 // ──────────────────────────────────────────────────────────────────────────
-// Property 3: Compiling the pattern `(?:z|xx)@|xx` succeeds.
+// Property 3: For any alternation that contains a non-literal alternative,
+// `Hir::properties().is_alternation_literal()` returns false.
 //
-// Regression for 33898de — `Properties::from_alt` was comparing `p.is_alternation_literal()`
-// instead of `p.is_literal()`, so a pattern with a non-literal alternative
-// was flagged as an alternation-of-literals, which downstream literal
-// extraction relied on. The concrete fallout in the wild was a panic while
-// compiling `(?:z|xx)@|xx`.
+// Regression for 33898de — `Properties::from_alt` was comparing
+// `p.is_alternation_literal()` instead of `p.is_literal()`. That makes the
+// alternation-literal flag recursive and too permissive: a pattern like
+// `(?:z|xx)@|xx` has a non-literal alternative `(?:z|xx)@` but still winds
+// up flagged as an alternation-of-literals.
 // ──────────────────────────────────────────────────────────────────────────
 
-pub fn property_alternation_literal_compiles(_tag: u8) -> PropertyResult {
-    // Keep the exact pattern from the OSS-fuzz report so the compilation
-    // path exercised matches the original bug.
+pub fn property_alternation_literal_from_alt(_tag: u8) -> PropertyResult {
+    // Keep the exact pattern from the OSS-fuzz report.
     let pat = r"(?:z|xx)@|xx";
-    match crate::Regex::new(pat) {
-        Ok(re) => {
-            // Sanity-check the compiled regex by exercising a simple search;
-            // a subtly corrupt literal optimizer could still panic here.
-            if !re.is_match("xx") {
-                return PropertyResult::Fail(
-                    "expected pattern to match 'xx'".to_string(),
-                );
-            }
-            if !re.is_match("z@") {
-                return PropertyResult::Fail(
-                    "expected pattern to match 'z@'".to_string(),
-                );
-            }
-            PropertyResult::Pass
+    let hir = match regex_syntax::Parser::new().parse(pat) {
+        Ok(h) => h,
+        Err(e) => {
+            return PropertyResult::Fail(format!(
+                "regex-syntax failed to parse {pat:?}: {e}"
+            ))
         }
-        Err(e) => PropertyResult::Fail(format!(
-            "Regex::new({pat:?}) unexpectedly failed: {e}"
-        )),
+    };
+    if hir.properties().is_alternation_literal() {
+        return PropertyResult::Fail(format!(
+            "is_alternation_literal() = true for {pat:?}, but \"(?:z|xx)@\" is not a literal"
+        ));
     }
+    // Sanity-check on a pattern that *is* an alternation of literals — both
+    // fixed and buggy code agree here, so it guards against accidentally
+    // inverting the property.
+    let lit_pat = r"foo|bar|baz";
+    let lit_hir = match regex_syntax::Parser::new().parse(lit_pat) {
+        Ok(h) => h,
+        Err(e) => {
+            return PropertyResult::Fail(format!(
+                "regex-syntax failed to parse {lit_pat:?}: {e}"
+            ))
+        }
+    };
+    if !lit_hir.properties().is_alternation_literal() {
+        return PropertyResult::Fail(format!(
+            "is_alternation_literal() = false for {lit_pat:?} (pure literal alternation)"
+        ));
+    }
+    PropertyResult::Pass
 }
