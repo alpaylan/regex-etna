@@ -204,9 +204,21 @@ path = "regex-syntax"
 version = "0.8.5"
 default-features = false
 
+# ETNA: framework adapters called directly from src/bin/etna.rs.
+[dependencies.proptest]
+version = "1"
+
+[dependencies.quickcheck]
+path = "/Users/akeles/Programming/projects/PbtBenchmark/quickcheck"
+features = ["etna"]
+
+[dependencies.crabcheck]
+path = "/Users/akeles/Programming/projects/PbtBenchmark/crabcheck"
+
+[dependencies.hegeltest]
+version = "0.3.7"
+
 [dev-dependencies]
-# For property based tests.
-quickcheck = { version = "1.0.3", default-features = false }
 # To check README's example
 doc-comment = "0.3"
 # For easy error handling in integration tests.
@@ -241,6 +253,10 @@ features = ["atty", "humantime", "termcolor"]
 [[test]]
 path = "tests/lib.rs"
 name = "integration"
+
+[[test]]
+path = "tests/etna_witnesses.rs"
+name = "etna_witnesses"
 
 [package.metadata.docs.rs]
 # We want to document all features.

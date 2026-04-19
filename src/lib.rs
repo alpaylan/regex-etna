@@ -1338,6 +1338,8 @@ pub use crate::{builders::string::*, regex::string::*, regexset::string::*};
 mod builders;
 pub mod bytes;
 mod error;
+#[cfg(any(test, feature = "std"))]
+pub mod etna;
 mod find_byte;
 #[cfg(feature = "pattern")]
 mod pattern;
