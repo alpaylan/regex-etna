@@ -1,0 +1,25 @@
+From bdc731bdfc9e8899726d65b9457116b3bfefc502 Mon Sep 17 00:00:00 2001
+From: alpaylan <alpkeles99@gmail.com>
+Date: Sun, 19 Apr 2026 06:31:23 -0400
+Subject: [PATCH] etna: inject unicode_named_value_negation_c4865a0_1
+
+---
+ regex-syntax/src/hir/translate.rs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/regex-syntax/src/hir/translate.rs b/regex-syntax/src/hir/translate.rs
+index 91a5e17..39be0b7 100644
+--- a/regex-syntax/src/hir/translate.rs
++++ b/regex-syntax/src/hir/translate.rs
+@@ -1047,7 +1047,7 @@ impl<'t, 'p> TranslatorI<'t, 'p> {
+         if let Ok(ref mut class) = result {
+             self.unicode_fold_and_negate(
+                 &ast_class.span,
+-                ast_class.is_negated(),
++                ast_class.negated,
+                 class,
+             )?;
+         }
+-- 
+2.37.1 (Apple Git-137.1)
+

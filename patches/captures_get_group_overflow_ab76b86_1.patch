@@ -1,0 +1,25 @@
+From d3308add76242428ab25666ef07be5d3e65afff0 Mon Sep 17 00:00:00 2001
+From: alpaylan <alpkeles99@gmail.com>
+Date: Sun, 19 Apr 2026 06:32:22 -0400
+Subject: [PATCH] etna: inject captures_get_group_overflow_ab76b86_1
+
+---
+ regex-automata/src/util/captures.rs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/regex-automata/src/util/captures.rs b/regex-automata/src/util/captures.rs
+index 5376f34..461b2d1 100644
+--- a/regex-automata/src/util/captures.rs
++++ b/regex-automata/src/util/captures.rs
+@@ -457,7 +457,7 @@ impl Captures {
+         // fully general case. But in the overwhelming common case of a single
+         // pattern, we can just do some simple arithmetic.
+         let (slot_start, slot_end) = if self.group_info().pattern_len() == 1 {
+-            (index.checked_mul(2)?, index.checked_mul(2)?.checked_add(1)?)
++            (index * 2, index * 2 + 1)
+         } else {
+             self.group_info().slots(pid, index)?
+         };
+-- 
+2.37.1 (Apple Git-137.1)
+

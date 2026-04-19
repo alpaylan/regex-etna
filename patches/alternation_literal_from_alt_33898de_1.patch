@@ -1,0 +1,25 @@
+From 65e36efb5264680fdf26efd45ee71c359f265cdb Mon Sep 17 00:00:00 2001
+From: alpaylan <alpkeles99@gmail.com>
+Date: Sun, 19 Apr 2026 06:35:37 -0400
+Subject: [PATCH] etna: inject alternation_literal_from_alt_33898de_1
+
+---
+ regex-syntax/src/hir/mod.rs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/regex-syntax/src/hir/mod.rs b/regex-syntax/src/hir/mod.rs
+index 6d57fe3..b88fc70 100644
+--- a/regex-syntax/src/hir/mod.rs
++++ b/regex-syntax/src/hir/mod.rs
+@@ -2366,7 +2366,7 @@ impl Properties {
+                 props.static_explicit_captures_len = None;
+             }
+             props.alternation_literal =
+-                props.alternation_literal && p.is_literal();
++                props.alternation_literal && p.is_alternation_literal();
+             if !min_poisoned {
+                 if let Some(xmin) = p.minimum_len() {
+                     if props.minimum_len.map_or(true, |pmin| xmin < pmin) {
+-- 
+2.37.1 (Apple Git-137.1)
+

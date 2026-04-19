@@ -6,3 +6,4 @@ wiki
 tags
 examples/debug.rs
 tmp/
+.hegel/

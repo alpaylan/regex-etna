@@ -1,0 +1,46 @@
+# ETNA workload index for regex.
+#
+# One [[variant]] per injected mutation. Source of truth for variant->property
+# mapping. Every other fact is derivable from the source tree:
+#   - ls patches/*.patch                          (patch-based variants)
+#   - grep -rn "pub fn property_" src/etna.rs     (property functions)
+#   - grep -rn "fn witness_.*_case_" tests/       (witness tests)
+#
+# Base commit for this workload is HEAD of master on this tree. Every
+# etna/<variant> branch is master + exactly one patch applied on top.
+
+[[variant]]
+name = "unicode_named_value_negation_c4865a0_1"
+property = "gc_ne_separator_negation"
+injection = "patch"
+patch = "patches/unicode_named_value_negation_c4865a0_1.patch"
+source_commit = "c4865a0c8446a701e10b0fd987f19068f5dcc365"
+witnesses = [
+    "witness_gc_ne_separator_negation_case_letters_vs_spaces",
+]
+frameworks = ["proptest", "quickcheck", "crabcheck", "hegel"]
+files = ["regex-syntax/src/hir/translate.rs"]
+
+[[variant]]
+name = "captures_get_group_overflow_ab76b86_1"
+property = "capture_locations_get_overflow"
+injection = "patch"
+patch = "patches/captures_get_group_overflow_ab76b86_1.patch"
+source_commit = "ab76b863b4b7bb21608a61e5fee2fc968501791c"
+witnesses = [
+    "witness_capture_locations_get_overflow_case_high_bit_index",
+]
+frameworks = ["proptest", "quickcheck", "crabcheck", "hegel"]
+files = ["regex-automata/src/util/captures.rs"]
+
+[[variant]]
+name = "alternation_literal_from_alt_33898de_1"
+property = "alternation_literal_from_alt"
+injection = "patch"
+patch = "patches/alternation_literal_from_alt_33898de_1.patch"
+source_commit = "33898de870fc584ce912651590d8715d1178e667"
+witnesses = [
+    "witness_alternation_literal_from_alt_case_ossfuzz_58173",
+]
+frameworks = ["proptest", "quickcheck", "crabcheck", "hegel"]
+files = ["regex-syntax/src/hir/mod.rs"]
