@@ -7,3 +7,7 @@ tags
 examples/debug.rs
 tmp/
 .hegel/
+.marauders/
+.migration-cache/
+etna.log
+progress.jsonl
