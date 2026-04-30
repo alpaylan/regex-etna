@@ -1,5 +1,6 @@
 name = "regex"
 language = "rust"
+strategies = ["proptest", "quickcheck", "crabcheck", "hegel"]
 crate = "regex"
 base_commit = "49e1c76759c944750fe56c17563b2d24421ee591"
 

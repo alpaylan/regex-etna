@@ -209,11 +209,11 @@ default-features = false
 version = "1"
 
 [dependencies.quickcheck]
-path = "/Users/akeles/Programming/projects/PbtBenchmark/quickcheck"
+git = "https://github.com/alpaylan/quickcheck.git", branch = "master"
 features = ["etna"]
 
 [dependencies.crabcheck]
-path = "/Users/akeles/Programming/projects/PbtBenchmark/crabcheck"
+git = "https://github.com/alpaylan/crabcheck.git", branch = "main"
 
 [dependencies.hegeltest]
 version = "0.3.7"
