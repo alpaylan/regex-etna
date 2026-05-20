@@ -209,16 +209,19 @@ default-features = false
 version = "1"
 
 [dependencies.quickcheck]
-git = "https://github.com/alpaylan/quickcheck.git"
-branch = "master"
+path = "/Users/akeles/Programming/projects/PbtBenchmark/quickcheck"
 features = ["etna"]
 
 [dependencies.crabcheck]
-git = "https://github.com/alpaylan/crabcheck.git"
-branch = "main"
+path = "/Users/akeles/Programming/projects/PbtBenchmark/crabcheck"
+features = ["profiling"]
 
 [dependencies.hegeltest]
 version = "0.3.7"
+
+# ETNA: rand is used by the crabcheck-side `Arbitrary` impls in src/bin/etna.rs.
+[dependencies.rand]
+version = "0.9"
 
 [dev-dependencies]
 # To check README's example

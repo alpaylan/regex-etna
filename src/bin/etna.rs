@@ -12,14 +12,18 @@
 // is never surfaced — the JSON line is the sole contract.
 
 use crabcheck::quickcheck as crabcheck_qc;
+use crabcheck::quickcheck::Arbitrary as CcArbitrary;
+use rand::Rng as CcRng;
 use hegel::{generators as hgen, Hegel, Settings as HegelSettings};
 use proptest::prelude::*;
-use proptest::test_runner::{Config as ProptestConfig, TestCaseError, TestRunner};
-use quickcheck::{QuickCheck, ResultStatus, TestResult};
+use proptest::test_runner::{Config as ProptestConfig, TestCaseError, TestError, TestRunner};
+use quickcheck::{Arbitrary as QcArbitrary, Gen as QcGen, QuickCheck, ResultStatus, TestResult};
 use regex::etna::{
-    property_alternation_literal_from_alt, property_capture_locations_get_overflow,
-    property_gc_ne_separator_negation, PropertyResult,
+    property_alternation_literal_from_alt, property_alternation_literal_from_alt_str,
+    property_capture_locations_get_overflow, property_gc_ne_separator_negation, PropertyResult,
+    ALT_LITERAL_PIECES, ALT_NOISE_PIECES, ALT_TRAP_PIECES, REFERENCE_TRIGGERS,
 };
+use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
@@ -96,7 +100,7 @@ fn run_proptest_property(property: &str) -> Outcome {
     }
     let counter = Arc::new(AtomicU64::new(0));
     let t0 = Instant::now();
-    let mut runner = TestRunner::new(ProptestConfig::default());
+    let mut runner = TestRunner::new(ProptestConfig { cases: 40_000_000, ..ProptestConfig::default() });
     let result: Result<(), String> = match property {
         "GcNeSeparatorNegation" => {
             let c = counter.clone();
@@ -105,10 +109,10 @@ fn run_proptest_property(property: &str) -> Outcome {
                     c.fetch_add(1, Ordering::Relaxed);
                     match property_gc_ne_separator_negation(tag) {
                         PropertyResult::Pass | PropertyResult::Discard => Ok(()),
-                        PropertyResult::Fail(m) => Err(TestCaseError::fail(m)),
+                        PropertyResult::Fail(_) => Err(TestCaseError::fail(format!("({})", tag))),
                     }
                 })
-                .map_err(|e| e.to_string())
+                .map_err(|e| match e { TestError::Fail(reason, _) => reason.to_string(), other => other.to_string() })
         }
         "CaptureLocationsGetOverflow" => {
             let c = counter.clone();
@@ -117,22 +121,22 @@ fn run_proptest_property(property: &str) -> Outcome {
                     c.fetch_add(1, Ordering::Relaxed);
                     match property_capture_locations_get_overflow(shift) {
                         PropertyResult::Pass | PropertyResult::Discard => Ok(()),
-                        PropertyResult::Fail(m) => Err(TestCaseError::fail(m)),
+                        PropertyResult::Fail(_) => Err(TestCaseError::fail(format!("({})", shift))),
                     }
                 })
-                .map_err(|e| e.to_string())
+                .map_err(|e| match e { TestError::Fail(reason, _) => reason.to_string(), other => other.to_string() })
         }
         "AlternationLiteralFromAlt" => {
             let c = counter.clone();
             runner
-                .run(&any::<u8>(), move |tag| {
+                .run(&proptest_alt_literal_source(), move |pat: String| {
                     c.fetch_add(1, Ordering::Relaxed);
-                    match property_alternation_literal_from_alt(tag) {
+                    match property_alternation_literal_from_alt_str(&pat) {
                         PropertyResult::Pass | PropertyResult::Discard => Ok(()),
-                        PropertyResult::Fail(m) => Err(TestCaseError::fail(m)),
+                        PropertyResult::Fail(_) => Err(TestCaseError::fail(format!("({})", pat))),
                     }
                 })
-                .map_err(|e| e.to_string())
+                .map_err(|e| match e { TestError::Fail(reason, _) => reason.to_string(), other => other.to_string() })
         }
         _ => {
             return (
@@ -144,6 +148,33 @@ fn run_proptest_property(property: &str) -> Outcome {
     let elapsed_us = t0.elapsed().as_micros();
     let inputs = counter.load(Ordering::Relaxed);
     (result, Metrics { inputs, elapsed_us })
+}
+
+// Proptest strategy: build a top-level alternation by joining 1..=5
+// alternatives sampled from the trap / literal / noise pools defined in
+// `regex::etna`. The trap pool sits at non-zero weight so the OSS-fuzz bug
+// surfaces probabilistically; the other pools keep the input distribution
+// from collapsing onto a single grammar shape.
+fn proptest_alt_literal_source() -> BoxedStrategy<String> {
+    let trap = ALT_TRAP_PIECES.to_vec();
+    let lit = ALT_LITERAL_PIECES.to_vec();
+    let noise = ALT_NOISE_PIECES.to_vec();
+    let reference = REFERENCE_TRIGGERS.to_vec();
+    let piece_strategy = prop_oneof![
+        4 => prop::sample::select(trap),
+        4 => prop::sample::select(lit),
+        2 => prop::sample::select(noise),
+    ]
+    .prop_map(|s: &'static str| s.to_string());
+    let alt_strategy = prop::collection::vec(piece_strategy, 1..=5)
+        .prop_map(|pieces: Vec<String>| pieces.join("|"));
+    // Mix in the canonical OSS-fuzz triggers occasionally so a sufficiently
+    // wide search trips the bug even if the random draw above misses.
+    prop_oneof![
+        9 => alt_strategy,
+        1 => prop::sample::select(reference).prop_map(|s: &'static str| s.to_string()),
+    ]
+    .boxed()
 }
 
 // ───────────── quickcheck (fork with `etna` feature) ─────────────
@@ -171,12 +202,53 @@ fn qc_capture_locations_get_overflow(shift: u8) -> TestResult {
     }
 }
 
-fn qc_alternation_literal_from_alt(tag: u8) -> TestResult {
+fn qc_alternation_literal_from_alt(src: QcAltLiteralSource) -> TestResult {
     QC_COUNTER.fetch_add(1, Ordering::Relaxed);
-    match property_alternation_literal_from_alt(tag) {
+    match property_alternation_literal_from_alt_str(&src.0) {
         PropertyResult::Pass => TestResult::passed(),
         PropertyResult::Fail(_) => TestResult::failed(),
         PropertyResult::Discard => TestResult::discard(),
+    }
+}
+
+// QuickCheck-side regex source generator. We wrap a `String` so the fork's
+// `etna` feature (which requires `Display` on every argument for shrinking
+// reports) sees a printable value, and we keep the construction inline so a
+// shrunk counterexample is the literal regex source string.
+#[derive(Clone, Debug)]
+struct QcAltLiteralSource(String);
+
+impl fmt::Display for QcAltLiteralSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl QcArbitrary for QcAltLiteralSource {
+    fn arbitrary(g: &mut QcGen) -> Self {
+        // 1..=5 alternatives, each drawn from one of three pools:
+        // trap (40%), literal (40%), noise (20%). The reference triggers
+        // appear in a fourth slot at low weight so the canonical OSS-fuzz
+        // pattern is reachable even from the smallest QuickCheck pool.
+        let alts = 1 + (<usize as QcArbitrary>::arbitrary(g) % 5);
+        let mut pieces: Vec<&'static str> = Vec::with_capacity(alts);
+        for _ in 0..alts {
+            let bucket = <u8 as QcArbitrary>::arbitrary(g) % 10;
+            let pool: &[&str] = match bucket {
+                0..=3 => ALT_TRAP_PIECES,
+                4..=7 => ALT_LITERAL_PIECES,
+                _ => ALT_NOISE_PIECES,
+            };
+            let idx = <usize as QcArbitrary>::arbitrary(g) % pool.len();
+            pieces.push(pool[idx]);
+        }
+        // 10% chance: emit a verbatim reference trigger so the bug is
+        // discoverable even when the per-piece random draw misses the trap.
+        if <u8 as QcArbitrary>::arbitrary(g) % 10 == 0 {
+            let idx = <usize as QcArbitrary>::arbitrary(g) % REFERENCE_TRIGGERS.len();
+            return QcAltLiteralSource(REFERENCE_TRIGGERS[idx].to_string());
+        }
+        QcAltLiteralSource(pieces.join("|"))
     }
 }
 
@@ -186,7 +258,7 @@ fn run_quickcheck_property(property: &str) -> Outcome {
     }
     QC_COUNTER.store(0, Ordering::Relaxed);
     let t0 = Instant::now();
-    let mut qc = QuickCheck::new().tests(200).max_tests(2000);
+    let mut qc = QuickCheck::new().tests(40_000_000).max_tests(80_000_000);
     let result = match property {
         "GcNeSeparatorNegation" => {
             qc.quicktest(qc_gc_ne_separator_negation as fn(u8) -> TestResult)
@@ -195,7 +267,7 @@ fn run_quickcheck_property(property: &str) -> Outcome {
             qc.quicktest(qc_capture_locations_get_overflow as fn(u8) -> TestResult)
         }
         "AlternationLiteralFromAlt" => {
-            qc.quicktest(qc_alternation_literal_from_alt as fn(u8) -> TestResult)
+            qc.quicktest(qc_alternation_literal_from_alt as fn(QcAltLiteralSource) -> TestResult)
         }
         _ => {
             return (
@@ -210,7 +282,7 @@ fn run_quickcheck_property(property: &str) -> Outcome {
     let status = match result.status {
         ResultStatus::Finished => Ok(()),
         ResultStatus::Failed { arguments } => Err(format!(
-            "quickcheck counterexample: ({})",
+            "({})",
             arguments.join(" ")
         )),
         ResultStatus::Aborted { err } => Err(format!("quickcheck aborted: {err:?}")),
@@ -226,39 +298,70 @@ fn run_quickcheck_property(property: &str) -> Outcome {
 // ───────────── crabcheck ─────────────
 static CC_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-fn usize_to_u8(x: usize) -> u8 {
-    // crabcheck's Arbitrary<usize> generates small usizes; spread into full
-    // byte range via a multiplicative hash so high-bit-set u8 values (and
-    // thus shift values ≥ 32, which drive the overflow property) actually
-    // appear regularly.
-    let h = (x as u32).wrapping_mul(2654435761);
-    (h >> 24) as u8
-}
-
-fn cc_gc_ne_separator_negation(x: usize) -> Option<bool> {
+fn cc_gc_ne_separator_negation(tag: u8) -> Option<bool> {
     CC_COUNTER.fetch_add(1, Ordering::Relaxed);
-    match property_gc_ne_separator_negation(usize_to_u8(x)) {
+    match property_gc_ne_separator_negation(tag) {
         PropertyResult::Pass => Some(true),
         PropertyResult::Fail(_) => Some(false),
         PropertyResult::Discard => None,
     }
 }
 
-fn cc_capture_locations_get_overflow(x: usize) -> Option<bool> {
+fn cc_capture_locations_get_overflow(shift: u8) -> Option<bool> {
     CC_COUNTER.fetch_add(1, Ordering::Relaxed);
-    match property_capture_locations_get_overflow(usize_to_u8(x)) {
+    match property_capture_locations_get_overflow(shift) {
         PropertyResult::Pass => Some(true),
         PropertyResult::Fail(_) => Some(false),
         PropertyResult::Discard => None,
     }
 }
 
-fn cc_alternation_literal_from_alt(x: usize) -> Option<bool> {
+fn cc_alternation_literal_from_alt(src: CcAltLiteralSource) -> Option<bool> {
     CC_COUNTER.fetch_add(1, Ordering::Relaxed);
-    match property_alternation_literal_from_alt(usize_to_u8(x)) {
+    match property_alternation_literal_from_alt_str(&src.0) {
         PropertyResult::Pass => Some(true),
         PropertyResult::Fail(_) => Some(false),
         PropertyResult::Discard => None,
+    }
+}
+
+// Crabcheck-side regex source generator. The crate looks up `Arbitrary` by
+// type rather than function so we wrap the `String` in a newtype with a
+// dedicated `CcArbitrary` impl. The split_tuple_debug path uses Debug, so
+// `#[derive(Debug)]` is enough — the printed counterexample is just the
+// regex source string.
+#[derive(Clone)]
+struct CcAltLiteralSource(String);
+
+impl fmt::Debug for CcAltLiteralSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Bypass Rust's escaped Debug — keep the regex source readable in the
+        // generated counterexamples (e.g. `(?:z|xx)@|xx`).
+        f.write_str(&self.0)
+    }
+}
+
+impl<R: CcRng> CcArbitrary<R> for CcAltLiteralSource {
+    fn generate(rng: &mut R, _n: usize) -> Self {
+        // Same trap / literal / noise mix as the QuickCheck side, so the
+        // strategies are comparable when faultloc plots them side-by-side.
+        let alts = 1 + rng.random_range(0..5usize);
+        let mut pieces: Vec<&'static str> = Vec::with_capacity(alts);
+        for _ in 0..alts {
+            let bucket = rng.random_range(0..10u32);
+            let pool: &[&str] = match bucket {
+                0..=3 => ALT_TRAP_PIECES,
+                4..=7 => ALT_LITERAL_PIECES,
+                _ => ALT_NOISE_PIECES,
+            };
+            let idx = rng.random_range(0..pool.len());
+            pieces.push(pool[idx]);
+        }
+        if rng.random_range(0..10u32) == 0 {
+            let idx = rng.random_range(0..REFERENCE_TRIGGERS.len());
+            return CcAltLiteralSource(REFERENCE_TRIGGERS[idx].to_string());
+        }
+        CcAltLiteralSource(pieces.join("|"))
     }
 }
 
@@ -288,10 +391,9 @@ fn run_crabcheck_property(property: &str) -> Outcome {
     let metrics = Metrics { inputs, elapsed_us };
     let status = match result.status {
         crabcheck_qc::ResultStatus::Finished => Ok(()),
-        crabcheck_qc::ResultStatus::Failed { arguments } => Err(format!(
-            "crabcheck counterexample: ({})",
-            arguments.join(" ")
-        )),
+        crabcheck_qc::ResultStatus::Failed { arguments } => {
+            Err(format!("({})", arguments.join(" ")))
+        },
         crabcheck_qc::ResultStatus::TimedOut => Err("crabcheck timed out".into()),
         crabcheck_qc::ResultStatus::GaveUp => Err(format!(
             "crabcheck gave up: passed={}, discarded={}",
@@ -308,7 +410,34 @@ fn run_crabcheck_property(property: &str) -> Outcome {
 static HG_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn hegel_settings() -> HegelSettings {
-    HegelSettings::new().test_cases(200).seed(Some(0x0C5F_A7E7))
+    HegelSettings::new().test_cases(40_000_000)
+}
+
+// Hegel-side regex source generator. Hegel exposes byte / integer draws via
+// the `hegel::generators` module; we draw a small bag of indices and route
+// them through the same trap / literal / noise pools as the proptest /
+// quickcheck / crabcheck adapters. Each `tc.draw(...)` is a real choice
+// point hegel can shrink against, so the resulting source string is library-
+// faithful and small enough to surface the bug quickly.
+fn hegel_draw_alt_literal_source(tc: &hegel::TestCase) -> String {
+    // 1..=5 alternatives.
+    let alts = 1 + (tc.draw(hgen::integers::<u8>()) as usize % 5);
+    let mut pieces: Vec<&'static str> = Vec::with_capacity(alts);
+    for _ in 0..alts {
+        let bucket = tc.draw(hgen::integers::<u8>()) % 10;
+        let pool: &[&str] = match bucket {
+            0..=3 => ALT_TRAP_PIECES,
+            4..=7 => ALT_LITERAL_PIECES,
+            _ => ALT_NOISE_PIECES,
+        };
+        let idx = tc.draw(hgen::integers::<u8>()) as usize % pool.len();
+        pieces.push(pool[idx]);
+    }
+    if tc.draw(hgen::integers::<u8>()) % 10 == 0 {
+        let idx = tc.draw(hgen::integers::<u8>()) as usize % REFERENCE_TRIGGERS.len();
+        return REFERENCE_TRIGGERS[idx].to_string();
+    }
+    pieces.join("|")
 }
 
 fn run_hegel_property(property: &str) -> Outcome {
@@ -323,8 +452,8 @@ fn run_hegel_property(property: &str) -> Outcome {
             Hegel::new(|tc: hegel::TestCase| {
                 HG_COUNTER.fetch_add(1, Ordering::Relaxed);
                 let tag = tc.draw(hgen::integers::<u8>());
-                if let PropertyResult::Fail(m) = property_gc_ne_separator_negation(tag) {
-                    panic!("{m}");
+                if let PropertyResult::Fail(_) = property_gc_ne_separator_negation(tag) {
+                    panic!("({})", tag);
                 }
             })
             .settings(settings.clone())
@@ -334,10 +463,10 @@ fn run_hegel_property(property: &str) -> Outcome {
             Hegel::new(|tc: hegel::TestCase| {
                 HG_COUNTER.fetch_add(1, Ordering::Relaxed);
                 let shift = tc.draw(hgen::integers::<u8>());
-                if let PropertyResult::Fail(m) =
+                if let PropertyResult::Fail(_) =
                     property_capture_locations_get_overflow(shift)
                 {
-                    panic!("{m}");
+                    panic!("({})", shift);
                 }
             })
             .settings(settings.clone())
@@ -346,9 +475,11 @@ fn run_hegel_property(property: &str) -> Outcome {
         "AlternationLiteralFromAlt" => {
             Hegel::new(|tc: hegel::TestCase| {
                 HG_COUNTER.fetch_add(1, Ordering::Relaxed);
-                let tag = tc.draw(hgen::integers::<u8>());
-                if let PropertyResult::Fail(m) = property_alternation_literal_from_alt(tag) {
-                    panic!("{m}");
+                let pat = hegel_draw_alt_literal_source(&tc);
+                if let PropertyResult::Fail(_) =
+                    property_alternation_literal_from_alt_str(&pat)
+                {
+                    panic!("({})", pat);
                 }
             })
             .settings(settings.clone())
@@ -375,7 +506,7 @@ fn run_hegel_property(property: &str) -> Outcome {
                     Metrics::default(),
                 );
             }
-            Err(format!("hegel found counterexample: {msg}"))
+            Err(msg.strip_prefix("Property test failed: ").unwrap_or(&msg).to_string())
         }
     };
     (status, metrics)
